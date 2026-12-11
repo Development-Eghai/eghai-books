@@ -1,0 +1,28 @@
+# secrets and local state
+.env
+.env.*
+!.env.example
+.dev/
+*.secret
+
+# python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# node / next
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+next-env.d.ts
+
+# misc
+.DS_Store
+Thumbs.db
+*.log
+backups/
+storage/

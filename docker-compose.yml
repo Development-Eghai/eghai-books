@@ -1,0 +1,94 @@
+# eGhai Books - production-style stack. UNTESTED in this repository's development environment (Docker was not available
+# on the build machine); review and run a staging deployment before going live. See docs/DEPLOYMENT.md.
+#
+#   cp deploy/.env.production.example .env.production   # fill in every value; never commit it
+#   docker compose --env-file .env.production up -d db
+#   docker compose --env-file .env.production run --rm migrate
+#   docker compose --env-file .env.production up -d api worker web caddy
+#
+# Prefer a MANAGED PostgreSQL in production: remove the `db` service and point DATABASE_URL / MIGRATION_DATABASE_URL at it
+# (create the two roles as in deploy/postgres-init/01-roles.sh).
+name: eghai-books
+
+x-api-env: &api-env
+  APP_ENV: production
+  SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY}
+  DATABASE_URL: postgresql+psycopg://eghai_app:${EGHAI_APP_PASSWORD:?}@db:5432/${POSTGRES_DB:-eghai_books}
+  MIGRATION_DATABASE_URL: postgresql+psycopg://eghai_migrator:${EGHAI_MIGRATOR_PASSWORD:?}@db:5432/${POSTGRES_DB:-eghai_books}
+  APP_BASE_URL: https://${SITE_ADDRESS:-books.eghai.in}
+  COOKIE_SECURE: "true"
+  ADMIN_REQUIRE_2FA: "true"
+  EMAIL_BACKEND: smtp
+  EMAIL_FROM: ${EMAIL_FROM:?}
+  SMTP_HOST: ${SMTP_HOST:?}
+  SMTP_PORT: ${SMTP_PORT:-587}
+  SMTP_USERNAME: ${SMTP_USERNAME:-}
+  SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+  SENTRY_DSN: ${SENTRY_DSN:-}
+  RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
+  RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
+  RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
+
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-eghai_books}
+      POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD:?}
+      EGHAI_APP_PASSWORD: ${EGHAI_APP_PASSWORD:?}
+      EGHAI_MIGRATOR_PASSWORD: ${EGHAI_MIGRATOR_PASSWORD:?}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./deploy/postgres-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  migrate:                      # one-shot: run BEFORE starting a new api version
+    build: ./backend
+    profiles: ["tools"]
+    environment: *api-env
+    command: ["alembic", "upgrade", "head"]
+    depends_on: { db: { condition: service_healthy } }
+
+  api:
+    build: ./backend
+    restart: unless-stopped
+    environment: *api-env
+    depends_on: { db: { condition: service_healthy } }
+    # no published ports: only Caddy can reach the API (it trusts X-Forwarded-For from this network only)
+
+  worker:
+    build: ./backend
+    restart: unless-stopped
+    environment: *api-env
+    command: ["python", "-m", "app.cli", "run-jobs", "--loop", "300"]
+    depends_on: { db: { condition: service_healthy } }
+
+  web:
+    build: ./web
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      API_URL: http://api:8000
+    depends_on: [api]
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-books.eghai.in}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [api, web]
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:

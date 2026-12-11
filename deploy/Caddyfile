@@ -1,0 +1,29 @@
+# Automatic HTTPS for books.eghai.in. One origin: /api/* -> FastAPI, everything else -> Next.js.
+{$SITE_ADDRESS:books.eghai.in} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		-Server
+	}
+
+	# Never expose interactive API docs or the dev helpers publicly (the API also disables them in production).
+	@internal path /api/docs* /api/openapi.json /api/dev/*
+	respond @internal 404
+
+	handle /api/* {
+		request_body {
+			max_size 2MB
+		}
+		reverse_proxy api:8000
+	}
+	handle {
+		reverse_proxy web:3000
+	}
+
+	log {
+		output stdout
+		format json
+	}
+}
